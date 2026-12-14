@@ -1,0 +1,805 @@
+# VOXTYPE – MASTER PROJECT SPECIFICATION
+## Multilingual AI-Powered Windows Desktop Voice Typing Assistant
+
+**Project Name:** VoxType  
+**Platform:** Windows 10 / Windows 11  
+**Application Type:** Native desktop application  
+**Primary Language:** Python  
+**Development Environment:** Google Antigravity / VS Code  
+**Development Approach:** Modular, phase-by-phase development  
+**Architecture:** Offline-first, AI-assisted, multilingual desktop automation
+
+---
+
+# 1. PROJECT OBJECTIVE
+
+Build a complete Windows desktop application named VoxType.
+
+VoxType must allow users to speak into their laptop microphone and automatically convert their speech into text inside the currently focused text field of almost any Windows application.
+
+The purpose is to eliminate the dependency on physical keyboard typing.
+
+Example use cases:
+
+- Searching on YouTube and Google.
+- Writing documents in Microsoft Word.
+- Writing messages in WhatsApp Desktop.
+- Typing code or comments in VS Code.
+- Writing emails.
+- Typing in Notepad.
+- Entering information into browser forms.
+- Using text fields in other Windows applications.
+
+The application must work in the background and provide a floating microphone widget.
+
+Users should be able to activate it using:
+1. A configurable global keyboard shortcut.
+2. A floating microphone button operated using a mouse.
+
+The second activation method is essential because the application must remain usable when the physical keyboard is damaged or unavailable.
+
+# 2. TECHNOLOGY STACK
+
+Use the following technology stack.
+
+### Programming language
+Python 3.11 or another compatible, supported version.
+
+### Desktop interface
+PySide6.
+
+Use it for:
+- Main dashboard.
+- Floating microphone widget.
+- Settings window.
+- Transcription interface.
+- System tray integration.
+- Notifications.
+- Application navigation.
+
+### Speech recognition
+faster-whisper.
+
+Use it for:
+- Speech-to-text conversion.
+- Multilingual speech recognition.
+- Automatic language detection.
+- Transcription segments.
+- Timestamps.
+- Local inference.
+
+Initial model: small.
+
+Allow users to change models to:
+- tiny
+- base
+- small
+- medium
+- large-v3
+
+Choose models based on available hardware and measured performance.
+
+### Audio processing
+Use:
+- sounddevice
+- NumPy
+- SciPy
+- Silero VAD (optional advanced integration)
+
+Responsibilities:
+- Capture microphone audio.
+- Manage audio buffers.
+- Detect speech and silence.
+- Process audio.
+- Handle microphone disconnections.
+- Resample audio to the required format.
+
+### Local AI processing
+Use Ollama.
+
+Ollama is the local LLM runtime, not the speech recognition engine.
+
+Initial LLM: `llama3.2:3b`
+
+Use Ollama for:
+- Grammar correction.
+- Punctuation correction.
+- Sentence formatting.
+- Optional translation.
+- Voice-command interpretation when necessary.
+
+Ollama must be optional.
+
+The application must continue to work when Ollama is not installed or running.
+
+### Windows integration
+Use:
+- pywin32
+- ctypes
+- Windows APIs
+- pyperclip
+- pynput where appropriate
+
+Responsibilities:
+- Detect active window.
+- Track target window.
+- Manage focus.
+- Register global shortcuts.
+- Insert Unicode text.
+- Manage clipboard operations.
+- Interact with Windows applications.
+
+Do not rely exclusively on PyAutoGUI for text insertion.
+
+### Database
+Use SQLite.
+
+Store:
+- User preferences.
+- Language preferences.
+- Transcription history (optional).
+- Model configuration.
+- Hotkey configuration.
+- Application settings.
+
+### Testing
+Use pytest.
+
+### Packaging
+Use PyInstaller.
+
+Create a distributable Windows executable and installer.
+
+# 3. AI ARCHITECTURE
+
+Implement two separate AI components.
+
+## Component A: faster-whisper
+
+This is the primary speech recognition engine.
+
+Input:
+Microphone audio.
+
+Output:
+Recognized text, detected language and transcription metadata.
+
+It must:
+- Work locally.
+- Support multilingual recognition.
+- Support automatic language detection.
+- Preserve the original spoken language.
+- Allow manual language selection.
+- Support English, Telugu and Hindi testing.
+
+Do not send audio to Ollama for transcription.
+
+## Component B: Ollama + Llama 3.2
+
+Ollama must be installed separately on Windows.
+
+Official download:
+https://ollama.com/download/windows
+
+Official documentation:
+https://docs.ollama.com/
+
+Installation:
+
+```powershell
+ollama pull llama3.2:3b
+ollama list
+ollama run llama3.2:3b
+```
+
+Default local API:
+
+`http://localhost:11434`
+
+Integrate Ollama through its local HTTP API.
+
+Use it for optional text enhancement.
+
+Example:
+
+Raw transcription:
+"hey can you explain machine learning in telugu"
+
+Enhanced transcription:
+"Hey, can you explain machine learning in Telugu?"
+
+Rules:
+- Preserve the original language.
+- Do not translate automatically.
+- Do not change the intended meaning.
+- Keep the original transcription.
+- Allow users to disable AI correction.
+- Handle timeouts.
+- Handle unavailable models.
+- Provide original-text fallback.
+- Do not block the desktop UI.
+
+# 4. APPLICATION ARCHITECTURE
+
+Implement these independent modules:
+
+1. Desktop UI Manager.
+2. Application State Manager.
+3. Audio Manager.
+4. Audio Processing Manager.
+5. Voice Activity Detection Engine.
+6. Speech Recognition Engine.
+7. Language Detection Manager.
+8. Ollama Integration Service.
+9. Text Correction Service.
+10. Voice Command Engine.
+11. Windows Focus Manager.
+12. Text Insertion Engine.
+13. Clipboard Manager.
+14. Global Hotkey Manager.
+15. Database Manager.
+16. Settings Manager.
+17. Transcription History Manager.
+18. System Tray Manager.
+19. Logging and Error Handling Manager.
+
+Use clear interfaces between modules.
+
+The speech engine must be replaceable without rewriting the UI or automation modules.
+
+# 5. COMPLETE DATA FLOW
+
+The expected application workflow is:
+
+1. User launches VoxType.
+2. Application initializes its configuration.
+3. Application loads settings and database.
+4. Application checks microphone availability.
+5. Application loads the selected Whisper model.
+6. Application optionally checks Ollama availability.
+7. Application displays the floating microphone widget.
+8. User selects a text field in any supported application.
+9. User activates VoxType.
+10. Application captures audio.
+11. Audio is processed.
+12. Voice Activity Detection identifies speech and silence.
+13. faster-whisper converts speech into text.
+14. Language is detected.
+15. Optional Ollama processing corrects the transcription.
+16. User can review or directly insert the text.
+17. The Text Injection Engine restores the target application focus.
+18. Unicode text is inserted into the target field.
+19. The user can continue speaking or stop.
+20. Application displays completion status.
+
+# 6. WINDOWS TEXT INSERTION REQUIREMENTS
+
+This is a critical part of VoxType.
+
+The application must support inserting text into multiple Windows applications.
+
+Implement:
+
+- Foreground window detection.
+- Target window tracking.
+- Focus restoration.
+- Unicode text insertion.
+- Clipboard fallback.
+- Selection-aware insertion.
+- Clipboard preservation where possible.
+- Error reporting.
+- Application compatibility checks.
+
+Use Windows APIs through pywin32 and ctypes.
+
+The floating widget should not unnecessarily steal focus.
+
+Capture the target window before activating the widget.
+
+Restore focus before inserting text.
+
+For Unicode text, support Telugu, Hindi and other non-Latin scripts.
+
+Use a robust clipboard or Windows Unicode input strategy.
+
+Do not use ordinary ASCII-only typing functions.
+
+Never insert automatically into password fields or protected secure fields.
+
+Do not claim universal compatibility. Test actual applications individually.
+
+# 7. FLOATING MICROPHONE WIDGET
+
+Create a compact, draggable, always-on-top floating widget.
+
+It should provide:
+
+- Microphone activation.
+- Microphone deactivation.
+- Pause.
+- Resume.
+- Recording indicator.
+- Audio waveform.
+- Processing indicator.
+- Error indicator.
+- Quick settings.
+- Access to the main dashboard.
+
+Widget states:
+
+IDLE – Grey microphone.
+
+LISTENING – Animated waveform.
+
+PROCESSING – Loading indicator.
+
+INSERTING – Text insertion status.
+
+PAUSED – Yellow pause indicator.
+
+ERROR – Red indicator.
+
+The widget must be mouse-accessible.
+
+# 8. MAIN APPLICATION INTERFACE
+
+Create a polished, modern Windows desktop interface.
+
+Design requirements:
+- Modern productivity application appearance.
+- Light and dark themes.
+- Consistent spacing.
+- Rounded panels.
+- Clear typography.
+- Smooth interactions.
+- Responsive layouts.
+- Useful tooltips.
+- Accessible buttons.
+- Proper error messages.
+
+Main navigation:
+
+1. Dashboard.
+2. Voice Typing.
+3. Transcription History.
+4. Languages.
+5. AI Settings.
+6. Audio Settings.
+7. Keyboard Shortcuts.
+8. Privacy.
+9. About.
+
+Dashboard must show:
+- Current microphone.
+- Selected language.
+- Selected Whisper model.
+- Ollama availability.
+- Current application status.
+- Start/stop controls.
+- Recent transcription.
+- Session duration.
+
+# 9. REQUIRED FEATURES
+
+## Core features
+
+- One-click microphone activation.
+- Floating microphone widget.
+- Global activation shortcut.
+- Multilingual speech recognition.
+- Automatic language detection.
+- Manual language selection.
+- Live transcription display.
+- Text insertion into active fields.
+- Start/stop/pause/resume.
+- Copy transcription.
+- Clear transcription.
+- Offline transcription.
+- Microphone selection.
+
+## Advanced features
+
+- Automatic punctuation.
+- Grammar correction.
+- Sentence capitalization.
+- Optional translation.
+- Custom vocabulary.
+- Noise reduction.
+- Voice Activity Detection.
+- Adjustable silence threshold.
+- Adjustable transcription sensitivity.
+- Application-specific preferences.
+- Transcription history.
+- Search transcription history.
+- Export TXT.
+- Export PDF.
+- Word count.
+- Low-resource mode.
+- Startup with Windows.
+- Minimize to system tray.
+
+## Voice commands
+
+Support:
+
+- Start listening.
+- Stop listening.
+- Pause.
+- Resume.
+- Clear text.
+- Delete last sentence.
+- New line.
+- New paragraph.
+- Copy text.
+- Paste text.
+- Undo.
+- Search this.
+
+Commands must be configurable.
+
+Do not interpret ordinary spoken sentences as commands accidentally.
+
+Provide command confirmation for sensitive actions.
+
+# 10. LANGUAGE REQUIREMENTS
+
+Initial priority languages:
+
+1. English.
+2. Telugu.
+3. Hindi.
+
+Also allow other languages supported by the selected Whisper model.
+
+Requirements:
+
+- Automatic language detection.
+- Manual language selection.
+- Correct Unicode handling.
+- Mixed-language speech testing.
+- Language-specific transcription display.
+- Preserve original language.
+- Do not force English translation.
+
+Test Indian-language accuracy before declaring language support complete.
+
+# 11. DATABASE REQUIREMENTS
+
+Use SQLite.
+
+Create tables for:
+
+- user_settings
+- language_settings
+- transcription_history
+- model_settings
+- shortcut_settings
+
+Transcription history must be optional.
+
+Do not save raw microphone audio by default.
+
+Provide a privacy mode that disables history storage.
+
+Provide a delete-history option.
+
+# 12. DEVELOPMENT PHASES
+
+Follow these phases in order.
+
+Do not attempt to build the complete application in one generation.
+
+## PHASE 1 – Project Setup and Desktop UI
+
+- Create the project.
+- Configure Python virtual environment.
+- Install PySide6.
+- Create main dashboard.
+- Create floating widget.
+- Add system tray.
+- Implement application state management.
+- Test UI responsiveness.
+
+Acceptance criteria:
+Application launches successfully and all major UI components work.
+
+## PHASE 2 – Microphone Integration
+
+- Detect available microphones.
+- Capture audio.
+- Implement audio buffering.
+- Implement recording controls.
+- Display audio levels.
+- Handle microphone errors.
+- Implement background workers.
+
+Acceptance criteria:
+User can record and stop microphone audio reliably without freezing the UI.
+
+## PHASE 3 – Speech Recognition
+
+- Integrate faster-whisper.
+- Download models.
+- Implement transcription.
+- Add automatic language detection.
+- Add language selection.
+- Display transcription.
+- Test English, Telugu and Hindi.
+
+Acceptance criteria:
+Audio is converted into readable multilingual text locally.
+
+## PHASE 4 – Windows Text Automation
+
+- Detect foreground application.
+- Capture target window.
+- Implement focus management.
+- Implement Unicode text insertion.
+- Add clipboard fallback.
+- Preserve clipboard where possible.
+- Test YouTube.
+- Test Google.
+- Test Notepad.
+- Test Word.
+- Test WhatsApp Desktop.
+- Test VS Code.
+
+Acceptance criteria:
+Recognized text is inserted into supported focused text fields.
+
+## PHASE 5 – Ollama Integration
+
+- Detect Ollama installation.
+- Check local API availability.
+- Check downloaded models.
+- Integrate Llama 3.2.
+- Implement text correction.
+- Implement punctuation correction.
+- Add AI enable/disable control.
+- Implement timeout and fallback.
+- Test multilingual preservation.
+
+Acceptance criteria:
+AI enhancement works optionally, and transcription remains functional without Ollama.
+
+## PHASE 6 – Voice Commands
+
+- Build command registry.
+- Implement command detection.
+- Add text editing commands.
+- Add pause and resume.
+- Add search commands.
+- Add confirmation for sensitive actions.
+
+Acceptance criteria:
+User can control supported typing operations through speech.
+
+## PHASE 7 – Settings and History
+
+- Add settings.
+- Add language preferences.
+- Add microphone settings.
+- Add model settings.
+- Add hotkey settings.
+- Add theme selection.
+- Add transcription history.
+- Add export functionality.
+- Add privacy controls.
+
+Acceptance criteria:
+User can configure and personalize the application.
+
+## PHASE 8 – Testing and Optimization
+
+- Test all major modules.
+- Test offline mode.
+- Test keyboard-disabled scenario.
+- Test multilingual Unicode insertion.
+- Test noisy audio.
+- Test background resource usage.
+- Test focus restoration.
+- Test application crashes.
+- Test recovery.
+- Fix identified defects.
+
+Acceptance criteria:
+All critical tests pass and no known blocking defects remain.
+
+## PHASE 9 – Packaging and Deployment
+
+- Configure PyInstaller.
+- Create Windows executable.
+- Create installer.
+- Add application icon.
+- Add first-launch setup.
+- Add model download guidance.
+- Add Ollama installation guidance.
+- Add dependency checks.
+- Add README and user manual.
+
+Acceptance criteria:
+A new Windows user can install and operate VoxType without opening the source code.
+
+# 13. PROJECT FOLDER STRUCTURE
+
+Use this structure:
+
+```text
+VoxType/
+├── main.py
+├── requirements.txt
+├── README.md
+├── PROJECT_SPECIFICATION.md
+│
+├── config/
+├── app/
+├── ui/
+├── audio/
+├── speech/
+├── ai/
+├── automation/
+├── commands/
+├── database/
+├── services/
+├── tray/
+├── utils/
+├── tests/
+├── assets/
+└── scripts/
+```
+
+Expand these directories into separate modules as implementation progresses.
+
+Do not put the complete application into one Python file.
+
+Do not create empty placeholder modules unnecessarily.
+
+# 14. INSTALLATION REQUIREMENTS
+
+Required external software:
+
+- Python.
+- Git.
+- VS Code or Antigravity.
+- Ollama (optional).
+- Whisper model files.
+
+Python dependencies:
+
+```powershell
+pip install PySide6
+pip install faster-whisper
+pip install sounddevice
+pip install numpy
+pip install scipy
+pip install pywin32
+pip install pyperclip
+pip install pynput
+pip install requests
+pip install pydantic
+pip install platformdirs
+pip install pytest
+```
+
+Ollama installation:
+
+```powershell
+ollama pull llama3.2:3b
+```
+
+The application must not assume that Ollama is already installed.
+
+Create a first-launch dependency checker.
+
+# 15. PERFORMANCE AND RELIABILITY
+
+- Keep the UI responsive.
+- Use background workers.
+- Load the speech model once and reuse it.
+- Avoid unnecessary repeated model loading.
+- Support CPU inference.
+- Support compatible GPU acceleration.
+- Provide low-resource mode.
+- Handle unavailable microphones.
+- Handle missing models.
+- Handle Ollama failures.
+- Handle failed text insertion.
+- Provide meaningful error messages.
+- Avoid unnecessary background processing when idle.
+
+Set performance targets through actual testing on the user's hardware.
+
+# 16. SECURITY AND PRIVACY
+
+- Offline-first processing.
+- No mandatory cloud APIs.
+- No mandatory user account.
+- No recording storage by default.
+- Optional transcription history.
+- Clear microphone status.
+- Clear data deletion controls.
+- No automatic transmission of audio.
+- No hidden recording.
+- No unnecessary personal information collection.
+
+# 17. TESTING REQUIREMENTS
+
+Create automated tests for:
+
+- Audio processing.
+- Speech engine.
+- Language detection.
+- Ollama integration.
+- Text correction.
+- Command detection.
+- Database operations.
+- Unicode insertion.
+- Focus restoration.
+
+Manual integration tests must cover:
+
+1. English speech.
+2. Telugu speech.
+3. Hindi speech.
+4. Mixed Telugu-English speech.
+5. YouTube search.
+6. Google search.
+7. Notepad.
+8. Microsoft Word.
+9. WhatsApp Desktop.
+10. VS Code.
+11. Physical keyboard unavailable.
+12. Ollama not installed.
+13. Ollama service stopped.
+14. No internet connection after setup.
+15. Microphone disconnected.
+
+Do not mark a feature as complete unless it has been tested.
+
+# 18. IMPORTANT DEVELOPMENT RULES FOR ANTIGRAVITY
+
+Follow these instructions strictly:
+
+1. First inspect the development environment and available hardware.
+2. Create the project specification and folder structure.
+3. Implement one development phase at a time.
+4. Do not skip phases.
+5. Do not replace the selected technology stack without explaining why.
+6. Do not invent APIs or dependencies.
+7. Check library compatibility before installation.
+8. Keep UI and backend logic separate.
+9. Use asynchronous/background execution for long-running operations.
+10. Add proper error handling.
+11. Add meaningful logging.
+12. Test every implemented feature.
+13. Fix errors before continuing.
+14. Update README documentation.
+15. Preserve existing working code when adding new features.
+16. Never claim an integration works without testing it.
+17. Maintain a PHASE_STATUS.md file showing completed, pending and failed tasks.
+18. Do not proceed to the next phase until the current phase passes its acceptance tests.
+
+# 19. FINAL EXPECTED PRODUCT
+
+The final product must be a functional Windows desktop application.
+
+A user should be able to:
+
+1. Install VoxType.
+2. Launch it.
+3. Select a microphone.
+4. Select a language or enable automatic detection.
+5. Open any supported application.
+6. Click the floating microphone.
+7. Speak naturally.
+8. See the recognized text.
+9. Automatically insert text into the focused field.
+10. Continue speaking or stop dictation.
+
+The application must provide offline multilingual speech recognition, optional local LLM enhancement, Windows-wide text insertion, a floating widget, settings, voice commands and transcription history.
+
+**Final development objective:**
+
+Build a stable, privacy-focused, offline-first, multilingual AI voice typing assistant that reduces dependence on physical keyboard input.
+
+Do not build a simple speech-to-text demo. Build a complete desktop productivity application named VoxType.

@@ -9,6 +9,11 @@ from typing import TYPE_CHECKING, Dict, Optional, Set
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from ai.ollama_client import (
+    CorrectionOptions,
+    OllamaConnectionStatus,
+    OllamaCorrectionResult,
+)
 from audio.audio_buffer import RecordedAudioClip
 from audio.audio_preprocessor import AudioMetrics
 from audio.device_manager import MicrophoneError
@@ -22,6 +27,7 @@ from utils.logging_manager import get_logger
 if TYPE_CHECKING:
     from audio.audio_manager import AudioManager
     from automation.automation_manager import TextAutomationManager
+    from services.ollama_service import OllamaService
     from services.speech_service import SpeechService
 
 logger = get_logger("app.state")
@@ -71,7 +77,10 @@ class AppSnapshot:
     recent_transcription: str = ""
     raw_transcription: str = ""
     detected_language: str = "Not detected yet"
-    ollama_status: str = "Optional — Integration in Phase 5"
+    ollama_status: str = "Not checked"
+    ollama_models: tuple[str, ...] = ()
+    ai_correction_status: str = "Not run"
+    corrected_transcription: str = ""
     word_count: int = 0
     active_microphone: str = ""
     speech_detected: bool = False
@@ -106,6 +115,7 @@ class ApplicationStateManager(QObject):
         audio_manager: Optional["AudioManager"] = None,
         speech_service: Optional["SpeechService"] = None,
         text_automation_manager: Optional["TextAutomationManager"] = None,
+        ollama_service: Optional["OllamaService"] = None,
         parent: Optional[QObject] = None,
     ) -> None:
         super().__init__(parent)
@@ -113,10 +123,13 @@ class ApplicationStateManager(QObject):
         self._audio_manager = audio_manager
         self._speech_service = speech_service
         self._automation_manager = text_automation_manager
+        self._ollama_service = ollama_service
         self._config: AppConfig = self._settings_manager.load()
         self._snapshot = AppSnapshot()
         self._wave_phase: float = 0.0
         self._language_override: Optional[str] = None
+        self._pending_ai_result: Optional[TranscriptionResult] = None
+        self._pending_ai_original = ""
 
         self._session_timer = QTimer(self)
         self._session_timer.setInterval(1000)
@@ -133,6 +146,8 @@ class ApplicationStateManager(QObject):
             self._wire_speech_service(self._speech_service)
         if self._automation_manager is not None:
             self._wire_automation_manager(self._automation_manager)
+        if self._ollama_service is not None:
+            self._wire_ollama_service(self._ollama_service)
 
     @property
     def audio_manager(self) -> Optional["AudioManager"]:
@@ -145,6 +160,10 @@ class ApplicationStateManager(QObject):
     @property
     def automation_manager(self) -> Optional["TextAutomationManager"]:
         return self._automation_manager
+
+    @property
+    def ollama_service(self) -> Optional["OllamaService"]:
+        return self._ollama_service
 
     @property
     def language_override(self) -> Optional[str]:
@@ -184,6 +203,11 @@ class ApplicationStateManager(QObject):
         auto_mgr.insertion_failed.connect(self._on_insertion_failed)
         if auto_mgr.current_target is not None:
             self._on_target_changed(auto_mgr.current_target)
+
+    def _wire_ollama_service(self, ollama_svc: "OllamaService") -> None:
+        ollama_svc.connection_checked.connect(self._on_ollama_connection_checked)
+        ollama_svc.correction_completed.connect(self._on_ollama_correction_completed)
+        ollama_svc.operation_failed.connect(self._on_ollama_operation_failed)
 
     def set_language_override(self, language_code: Optional[str]) -> None:
         """Set a session-level language override (None uses configured language)."""
@@ -361,6 +385,7 @@ class ApplicationStateManager(QObject):
                 recent_transcription=payload,
                 word_count=len(payload.split()),
             )
+            self.snapshot_updated.emit(self._snapshot)
         if not self.transition_to(AppState.PROCESSING, "Preparing text for insertion..."):
             return False
         if not self.transition_to(AppState.INSERTING, "Inserting text into target window..."):
@@ -376,6 +401,22 @@ class ApplicationStateManager(QObject):
         """Cancel active transcription or active text insertion."""
         if self._snapshot.state == AppState.INSERTING:
             self.cancel_insertion()
+            return
+        if self._pending_ai_result is not None:
+            original = self._pending_ai_original
+            self._pending_ai_result = None
+            self._pending_ai_original = ""
+            if self._ollama_service is not None:
+                self._ollama_service.cancel_correction()
+            self._snapshot = replace(
+                self._snapshot,
+                recent_transcription=original,
+                corrected_transcription="",
+                word_count=len(original.split()),
+                ai_correction_status="AI correction cancelled; original retained",
+            )
+            self.snapshot_updated.emit(self._snapshot)
+            self.transition_to(AppState.IDLE, "AI correction cancelled — original transcription retained")
             return
         if self._speech_service is not None:
             self._speech_service.cancel_transcription()
@@ -460,10 +501,44 @@ class ApplicationStateManager(QObject):
             self._snapshot,
             recent_transcription=cleaned,
             raw_transcription=cleaned,
+            corrected_transcription="",
+            ai_correction_status="Not run",
             word_count=words,
             detected_language=detected_language or self._snapshot.detected_language,
         )
         self.snapshot_updated.emit(self._snapshot)
+
+    def accept_transcription_text(self, text: str) -> bool:
+        """Store the edited or accepted text while preserving the original transcript."""
+        cleaned = text.strip()
+        if not cleaned:
+            return False
+        self._snapshot = replace(
+            self._snapshot,
+            recent_transcription=cleaned,
+            word_count=len(cleaned.split()),
+            ai_correction_status=(
+                "Corrected text accepted for insertion"
+                if self._snapshot.corrected_transcription
+                else self._snapshot.ai_correction_status
+            ),
+        )
+        self.snapshot_updated.emit(self._snapshot)
+        return True
+
+    def restore_original_transcription(self) -> bool:
+        """Restore the unmodified Whisper transcript in the editable preview."""
+        original = self._snapshot.raw_transcription.strip()
+        if not original:
+            return False
+        self._snapshot = replace(
+            self._snapshot,
+            recent_transcription=original,
+            word_count=len(original.split()),
+            ai_correction_status="Original transcription restored",
+        )
+        self.snapshot_updated.emit(self._snapshot)
+        return True
 
     def clear_transcription(self) -> None:
         """Clear the recent and raw transcription previews."""
@@ -471,10 +546,29 @@ class ApplicationStateManager(QObject):
             self._snapshot,
             recent_transcription="",
             raw_transcription="",
+            corrected_transcription="",
+            ai_correction_status="Not run",
             word_count=0,
             transcription_duration_seconds=0.0,
         )
         self.snapshot_updated.emit(self._snapshot)
+
+    def check_ollama_connection(self) -> bool:
+        """Check Ollama asynchronously and update the status visible in the UI."""
+        if self._ollama_service is None:
+            self._snapshot = replace(self._snapshot, ollama_status="Ollama service is unavailable.")
+            self.snapshot_updated.emit(self._snapshot)
+            return False
+        self._snapshot = replace(self._snapshot, ollama_status="Checking local Ollama API...")
+        self.snapshot_updated.emit(self._snapshot)
+        started = self._ollama_service.check_connection(
+            self._config.ollama_endpoint,
+            self._config.ollama_timeout_seconds,
+        )
+        if not started:
+            self._snapshot = replace(self._snapshot, ollama_status="Another Ollama request is in progress.")
+            self.snapshot_updated.emit(self._snapshot)
+        return started
 
     def update_config(self, **changes: object) -> AppConfig:
         """Validate, persist, and broadcast configuration updates."""
@@ -498,6 +592,8 @@ class ApplicationStateManager(QObject):
             self._speech_service.cleanup()
         if self._automation_manager is not None:
             self._automation_manager.cleanup()
+        if self._ollama_service is not None:
+            self._ollama_service.cleanup()
         logger.info("ApplicationStateManager shut down cleanly.")
 
     def _sync_timers_for_state(self, state: AppState) -> None:
@@ -579,16 +675,57 @@ class ApplicationStateManager(QObject):
         )
         self.transcription_ready.emit(result)
 
+        if self._config.ollama_enabled and not result.is_empty:
+            self._pending_ai_result = result
+            self._pending_ai_original = result.text
+            if self._ollama_service is None:
+                self._on_ollama_correction_failed("Ollama service is unavailable.")
+                return
+            self._snapshot = replace(
+                self._snapshot,
+                ai_correction_status=f"Correcting with {self._config.ollama_model}...",
+                corrected_transcription="",
+            )
+            self.snapshot_updated.emit(self._snapshot)
+            self.transition_to(
+                AppState.PROCESSING,
+                f"Correcting transcription with local model '{self._config.ollama_model}'...",
+            )
+            started = self._ollama_service.correct_text(
+                result.text,
+                endpoint=self._config.ollama_endpoint,
+                timeout_seconds=self._config.ollama_timeout_seconds,
+                model=self._config.ollama_model,
+                options=CorrectionOptions(
+                    correct_grammar=self._config.ollama_correct_grammar,
+                    correct_punctuation=self._config.ollama_correct_punctuation,
+                    format_sentences=self._config.ollama_format_sentences,
+                    remove_filler_words=self._config.ollama_remove_filler_words,
+                ),
+            )
+            if started:
+                return
+            self._on_ollama_correction_failed("Another Ollama request is in progress.")
+            return
+
+        self._finish_transcription(result, result.text, lang_label)
+
+    def _finish_transcription(
+        self,
+        result: TranscriptionResult,
+        text_to_use: str,
+        lang_label: str,
+    ) -> None:
         if (
             self._automation_manager is not None
             and self._config.auto_insert_text
-            and not result.is_empty
+            and text_to_use.strip()
         ):
             target = self._automation_manager.current_target
             target_label = target.label if target else "target window"
             self.transition_to(AppState.INSERTING, f"Inserting into {target_label}...")
             self._automation_manager.insert_text(
-                result.text,
+                text_to_use,
                 strategy=self._config.insertion_method,
                 preserve_clipboard=self._config.preserve_clipboard,
                 block_password_fields=self._config.block_password_fields,
@@ -602,7 +739,85 @@ class ApplicationStateManager(QObject):
                 f"Transcribed {result.word_count} word(s) in {result.processing_time_seconds:.2f}s "
                 f"({lang_label})"
             )
+            if self._snapshot.ai_correction_status.startswith("Correction ready"):
+                idle_msg = f"AI correction ready — {idle_msg}"
         self.transition_to(AppState.IDLE, idle_msg)
+
+    def _on_ollama_connection_checked(self, status: OllamaConnectionStatus) -> None:
+        self._snapshot = replace(
+            self._snapshot,
+            ollama_status=status.message,
+            ollama_models=status.models,
+        )
+        self.snapshot_updated.emit(self._snapshot)
+
+    def _on_ollama_correction_completed(self, result: OllamaCorrectionResult) -> None:
+        transcription = self._pending_ai_result
+        if transcription is None:
+            logger.warning("Ignoring Ollama correction without a pending transcription.")
+            return
+        if result.original_text.strip() != self._pending_ai_original.strip():
+            self._on_ollama_correction_failed("Ollama response did not match the pending transcription.")
+            return
+
+        lang_label = LanguageDetector.format_detected_language(
+            transcription.detected_language,
+            probability=transcription.language_probability,
+            mode=transcription.language_mode,
+        )
+        self._snapshot = replace(
+            self._snapshot,
+            recent_transcription=result.corrected_text,
+            corrected_transcription=result.corrected_text,
+            word_count=len(result.corrected_text.split()),
+            ai_correction_status=(
+                f"Correction ready ({result.processing_time_seconds:.1f}s, {result.model})"
+            ),
+        )
+        self.snapshot_updated.emit(self._snapshot)
+        self._pending_ai_result = None
+        self._pending_ai_original = ""
+        self._finish_transcription(transcription, result.corrected_text, lang_label)
+
+    def _on_ollama_operation_failed(self, operation: str, message: str) -> None:
+        if operation == "cancel":
+            return
+        if operation == "check":
+            self._snapshot = replace(
+                self._snapshot,
+                ollama_status=message,
+                ollama_models=(),
+            )
+            self.snapshot_updated.emit(self._snapshot)
+            return
+        if self._pending_ai_result is None:
+            return
+        self._on_ollama_correction_failed(message)
+
+    def _on_ollama_correction_failed(self, message: str) -> None:
+        transcription = self._pending_ai_result
+        original = self._pending_ai_original
+        self._pending_ai_result = None
+        self._pending_ai_original = ""
+        self._snapshot = replace(
+            self._snapshot,
+            recent_transcription=original or self._snapshot.recent_transcription,
+            corrected_transcription="",
+            word_count=len((original or self._snapshot.recent_transcription).split()),
+            ai_correction_status=f"Correction unavailable; original retained: {message}",
+        )
+        self.snapshot_updated.emit(self._snapshot)
+        if transcription is not None:
+            lang_label = LanguageDetector.format_detected_language(
+                transcription.detected_language,
+                probability=transcription.language_probability,
+                mode=transcription.language_mode,
+            )
+            self._finish_transcription(
+                transcription,
+                original or transcription.text,
+                lang_label,
+            )
 
     def _on_transcription_cancelled(self) -> None:
         self.transition_to(AppState.IDLE, "Transcription cancelled")

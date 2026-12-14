@@ -4,8 +4,9 @@
 
 VoxType is an offline-first, privacy-focused Windows 10/11 desktop application built with Python and PySide6. It captures microphone audio locally, transcribes multilingual speech offline using `faster-whisper`, and inserts Unicode text into focused Windows applications without requiring a physical keyboard.
 
-> **Current Stage:** Phase 4 — Windows-Wide Text Automation (Foreground Target Tracking, Non-Focus-Stealing Floating Widget, Unicode `SendInput` + Clipboard Fallback with Preservation, Security Guard, Auto/Manual Insertion).  
-> Optional Ollama LLM enhancement and Voice Commands are reserved for Phases 5 and 6.
+> **Current Stage:** Phase 5 — Optional local Ollama text correction (automated tests pass; live model validation is pending).
+>
+> Voice Commands are reserved for Phase 6.
 
 ---
 
@@ -14,7 +15,7 @@ VoxType is an offline-first, privacy-focused Windows 10/11 desktop application b
 ```text
 voxtype/
 ├── main.py                       # Application entry point
-├── requirements.txt              # Python dependencies (Phases 1–4)
+├── requirements.txt              # Python dependencies
 ├── README.md                     # Project documentation
 ├── PHASE_STATUS.md               # Phase-by-phase progress tracker
 ├── PROJECT_SPECIFICATION.md.txt  # Master specification
@@ -47,6 +48,7 @@ voxtype/
 │   └── window_tracker.py
 ├── services/                     # Background Qt service coordinators
 │   ├── __init__.py
+│   ├── ollama_service.py
 │   └── speech_service.py
 ├── ui/                           # PySide6 desktop UI & floating widget
 │   ├── floating_widget.py
@@ -66,7 +68,8 @@ voxtype/
 │   ├── test_phase2.py
 │   ├── test_phase3.py
 │   └── test_phase4.py
-├── ai/                           # Reserved for Phase 5 (Ollama)
+│   └── test_phase5.py
+├── ai/                           # Ollama client and local AI integration
 ├── commands/                     # Reserved for Phase 6 (Voice Commands)
 ├── database/                     # Reserved for Phase 7 (SQLite)
 ├── assets/                       # Application icons & static resources
@@ -120,6 +123,15 @@ voxtype/
 - **Unicode Text Insertion (`automation/text_inserter.py`, `automation/clipboard_manager.py`):** Inserts English, Telugu, Hindi, newlines, and surrogate-pair Unicode text via Windows `SendInput` (`KEYEVENTF_UNICODE`), with automatic `Ctrl+V` clipboard fallback and clipboard preservation.
 - **Security Guard (`automation/security_guard.py`):** Blocks insertion into Win32 `ES_PASSWORD` / `EM_GETPASSWORDCHAR` fields, Windows credential/UAC dialogs (`CredentialUIBroker.exe`, `consent.exe`), and elevated UIPI-protected windows.
 - **UI & Mouse-Only Controls:** Non-focus-stealing floating microphone widget, **Auto-insert after transcription** toggle in **Voice Typing** & **AI Settings**, **Insert Text** manual control, visible **Stop / Cancel** button during `PROCESSING`/`INSERTING`, and preserved transcription text on insertion errors.
+
+### Phase 5 — Optional Local AI Text Correction
+- Ollama is an optional post-processing step after `faster-whisper`; VoxType sends recognized text only and never sends audio. The client only permits loopback Ollama endpoints and does not translate text.
+- The AI Settings page provides connection/model status, a connection test, correction enable/disable, grammar/punctuation/sentence-formatting/filler-word options, and a request timeout. Transcript review shows the original and corrected versions with controls to use or restore the original.
+- Correction runs in a background worker. Failures retain the original transcription for review and insertion. Requests constrain generation to a 2,048-token context, at most 512 output tokens, and a one-minute model keep-alive; this does not assume the model fits in VRAM.
+- To enable the optional feature, install Ollama, download `llama3.2:3b` (for example, `ollama pull llama3.2:3b`), start its local service, and enable AI correction in VoxType. No additional Python package is required.
+- Automated coverage passes, but Ollama is not installed/running in the development environment. Live model output, latency/memory benchmarking on the target hardware, and real-model multilingual quality have not been verified.
+
+Voice Commands are not part of this phase; Phase 6 has not started.
 
 ---
 

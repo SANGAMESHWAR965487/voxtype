@@ -10,7 +10,7 @@ Last Updated: 2026-12-14
 | Phase 2 | Microphone Integration | Completed (Passed) | Real-time 16 kHz mono recording, buffering, VAD-lite, UI meter/waveform, and 8 pytest tests verified |
 | Phase 3 | Speech Recognition | Completed (Passed) | `faster-whisper` integration, model manager, multilingual detection/UI, CPU INT8 benchmarks, and 6 pytest tests verified |
 | Phase 4 | Windows Text Automation | Implemented & Automated Tests Passed (Desktop App Matrix Pending User Verification) | `automation/` modules, focus tracking/restore, SendInput + clipboard fallback, security guard, UI controls, 27/27 pytest tests passed, real Notepad focus/guard verified |
-| Phase 5 | Ollama Integration | Pending | Not started (awaiting Phase 4 desktop matrix verification) |
+| Phase 5 | Ollama Integration | Implemented & Automated Tests Passed (Live Ollama Validation Pending) | Local-only text correction, background worker, settings and original/corrected review UI; 15 Phase 5 tests and all 42 project tests pass |
 | Phase 6 | Voice Commands | Pending | Not started |
 | Phase 7 | Settings and History | Pending | Not started |
 | Phase 8 | Testing and Optimization | Pending | Not started |
@@ -44,3 +44,29 @@ Last Updated: 2026-12-14
 
 ### Failed
 - None
+
+---
+
+## Phase 5 Checklist
+
+### Implemented
+- [x] Add a modular Ollama client with loopback-only connection/version/model checks and support for selecting `llama3.2:3b`
+- [x] Correct transcription text only; never send audio or replace faster-whisper
+- [x] Run AI connection checks and correction asynchronously with configured timeouts and original-text fallback
+- [x] Add grammar, punctuation, sentence formatting, and optional filler-word preferences
+- [x] Preserve source-script presence for Telugu, Hindi, and English without requesting translation
+- [x] Add AI enable/disable, status, model, connection test, timeout, and correction preference controls
+- [x] Show original and corrected transcripts separately and allow correction acceptance or original restoration
+- [x] Add 15 Phase 5 tests covering availability, model lookup, failures, timeout, response validation, multilingual scripts, worker behavior, and original recovery
+- [x] Run the complete test suite: 42 passed
+- [x] Update README and phase status documentation
+
+### Pending External Verification
+- [ ] Install/start Ollama and verify live `llama3.2:3b` connection and correction. Ollama was unavailable in the test environment.
+- [ ] Benchmark correction latency and system memory/VRAM on the specified i5-12450HX / 11.71 GB RAM / RTX 2050 4 GB machine. The token/context limits are configured, but no real-model benchmark was run.
+- [ ] Manually verify live model correction quality and review/insert workflow, including Telugu and Hindi.
+
+### Notes
+- No new Python dependencies were added. Ollama and the model are optional external local software.
+- Script-preservation checks prevent some accidental cross-script translations but cannot prove that the model preserved semantic meaning.
+- Phase 6 has not started; Phase 5 live Ollama verification is still pending.

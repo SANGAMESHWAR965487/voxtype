@@ -362,9 +362,9 @@ class DashboardPage(QWidget):
             self.card_language.set_value(lang_label)
             self.card_model.set_value(config.selected_model)
             self.card_ollama.set_value(
-                f"Enabled ({config.ollama_model}) — Phase 5"
+                f"Enabled ({config.ollama_model}) — {self._state_manager.snapshot.ollama_status}"
                 if config.ollama_enabled
-                else "Disabled (Optional — Phase 5)"
+                else f"Disabled — {self._state_manager.snapshot.ollama_status}"
             )
 
             lang_idx = self.language_combo.findData(config.selected_language)
@@ -384,6 +384,9 @@ class DashboardPage(QWidget):
         self.card_status.set_value(f"{snapshot.state.label}", color)
         self.card_duration.set_value(_format_duration(snapshot.session_seconds))
         self.card_mic.set_value(snapshot.active_microphone or self._state_manager.config.selected_microphone)
+        self.card_ollama.set_value(
+            f"{'Enabled' if self._state_manager.config.ollama_enabled else 'Disabled'} — {snapshot.ollama_status}"
+        )
 
         if snapshot.state == AppState.LISTENING:
             if snapshot.audio_clipped:

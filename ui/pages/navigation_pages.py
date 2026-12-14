@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -135,6 +136,11 @@ class VoiceTypingPage(QWidget):
         self.insertion_status_label.setWordWrap(True)
         card_layout.addWidget(self.insertion_status_label)
 
+        self.ai_correction_status_label = QLabel("AI Correction: Not run", card)
+        self.ai_correction_status_label.setProperty("class", "MutedText")
+        self.ai_correction_status_label.setWordWrap(True)
+        card_layout.addWidget(self.ai_correction_status_label)
+
         self.loading_bar = QProgressBar(card)
         self.loading_bar.setRange(0, 100)
         self.loading_bar.setValue(0)
@@ -182,8 +188,8 @@ class VoiceTypingPage(QWidget):
         # Recognized Text Card
         rec_card, rec_layout = _make_card(
             container,
-            "Recognized Text",
-            "Unicode-safe transcription output preserving your spoken language.",
+            "Transcribed / Corrected Text",
+            "Review or edit the text before manual insertion. AI correction keeps the original below.",
         )
         self.editor = QPlainTextEdit(rec_card)
         self.editor.setMinimumHeight(180)
@@ -208,6 +214,17 @@ class VoiceTypingPage(QWidget):
         action_row.addWidget(self.retry_btn)
         action_row.addStretch(1)
         rec_layout.addLayout(action_row)
+        review_row = QHBoxLayout()
+        self.use_corrected_btn = QPushButton("Use Corrected Text", rec_card)
+        self.use_corrected_btn.setProperty("class", "SecondaryButton")
+        self.use_corrected_btn.setVisible(False)
+        self.restore_original_btn = QPushButton("Restore Original", rec_card)
+        self.restore_original_btn.setProperty("class", "SecondaryButton")
+        self.restore_original_btn.setVisible(False)
+        review_row.addWidget(self.use_corrected_btn)
+        review_row.addWidget(self.restore_original_btn)
+        review_row.addStretch(1)
+        rec_layout.addLayout(review_row)
         layout.addWidget(rec_card)
 
         # Original Transcription Card
@@ -231,6 +248,8 @@ class VoiceTypingPage(QWidget):
         self.copy_btn.clicked.connect(self._copy_text)
         self.clear_btn.clicked.connect(self._clear_text)
         self.retry_btn.clicked.connect(self._on_retry)
+        self.use_corrected_btn.clicked.connect(self._use_corrected_text)
+        self.restore_original_btn.clicked.connect(self._state_manager.restore_original_transcription)
         self.lang_override_combo.currentIndexChanged.connect(self._on_override_changed)
         self.download_model_btn.clicked.connect(self._on_download_model)
         self.auto_insert_chk.toggled.connect(
@@ -303,6 +322,11 @@ class VoiceTypingPage(QWidget):
     def _on_manual_insert(self) -> None:
         self._state_manager.insert_text_manually(self.editor.toPlainText())
 
+    def _use_corrected_text(self) -> None:
+        self._state_manager.accept_transcription_text(
+            self._state_manager.snapshot.corrected_transcription
+        )
+
     def _sync_editor_buttons(self) -> None:
         has_text = bool(self.editor.toPlainText().strip())
         busy = self._state_manager.state in (AppState.LISTENING, AppState.PAUSED, AppState.PROCESSING, AppState.INSERTING)
@@ -328,6 +352,7 @@ class VoiceTypingPage(QWidget):
         )
         self.target_window_label.setText(f"Target Window: {snapshot.target_window_label}")
         self.insertion_status_label.setText(f"Last Insertion: {snapshot.last_insertion_summary}")
+        self.ai_correction_status_label.setText(f"AI Correction: {snapshot.ai_correction_status}")
 
         is_listening = snapshot.state in (AppState.LISTENING, AppState.PAUSED)
         is_busy_worker = snapshot.state in (AppState.PROCESSING, AppState.INSERTING)
@@ -358,6 +383,8 @@ class VoiceTypingPage(QWidget):
         if snapshot.raw_transcription != self.raw_editor.toPlainText():
             self.raw_editor.setPlainText(snapshot.raw_transcription)
 
+        self.use_corrected_btn.setVisible(bool(snapshot.corrected_transcription))
+        self.restore_original_btn.setVisible(bool(snapshot.raw_transcription))
         self._sync_editor_buttons()
         self.retry_btn.setEnabled(snapshot.can_retry_transcription and not is_busy_worker)
 
@@ -449,6 +476,7 @@ class AISettingsPage(QWidget):
         self._state_manager = state_manager
         self._last_snapshot_text = ""
         self._syncing = False
+        self._ollama_model_items: tuple[tuple[str, str], ...] = ()
         page, layout, container = _make_scrollable_page(
             "AI Settings",
             "Manage local faster-whisper speech models, inference device, and optional Ollama enhancement.",
@@ -533,12 +561,63 @@ class AISettingsPage(QWidget):
         )
         ollama_layout.addWidget(self.ollama_chk)
 
-        endpoint_label = QLabel(
-            f"Endpoint: {self._state_manager.config.ollama_endpoint}   |   Model: {self._state_manager.config.ollama_model}",
+        self.ollama_status_label = QLabel(
+            f"Connection: {self._state_manager.snapshot.ollama_status}",
             ollama_card,
         )
-        endpoint_label.setProperty("class", "MutedText")
-        ollama_layout.addWidget(endpoint_label)
+        self.ollama_status_label.setProperty("class", "CardValue")
+        self.ollama_status_label.setWordWrap(True)
+        ollama_layout.addWidget(self.ollama_status_label)
+
+        endpoint_row = QHBoxLayout()
+        endpoint_row.addWidget(QLabel("Local endpoint:", ollama_card))
+        self.ollama_endpoint_label = QLabel(self._state_manager.config.ollama_endpoint, ollama_card)
+        self.ollama_endpoint_label.setProperty("class", "MutedText")
+        endpoint_row.addWidget(self.ollama_endpoint_label, 1)
+        self.test_ollama_btn = QPushButton("Test Connection", ollama_card)
+        self.test_ollama_btn.setProperty("class", "SecondaryButton")
+        endpoint_row.addWidget(self.test_ollama_btn)
+        ollama_layout.addLayout(endpoint_row)
+
+        model_row = QHBoxLayout()
+        model_row.addWidget(QLabel("Local model:", ollama_card))
+        self.ollama_model_combo = QComboBox(ollama_card)
+        model_row.addWidget(self.ollama_model_combo, 1)
+        self.ollama_timeout_spin = QSpinBox(ollama_card)
+        self.ollama_timeout_spin.setRange(1, 120)
+        self.ollama_timeout_spin.setSuffix(" s timeout")
+        self.ollama_timeout_spin.setValue(self._state_manager.config.ollama_timeout_seconds)
+        model_row.addWidget(self.ollama_timeout_spin)
+        ollama_layout.addLayout(model_row)
+
+        self.ollama_model_status_label = QLabel("", ollama_card)
+        self.ollama_model_status_label.setProperty("class", "MutedText")
+        self.ollama_model_status_label.setWordWrap(True)
+        ollama_layout.addWidget(self.ollama_model_status_label)
+
+        self.ollama_grammar_chk = QCheckBox("Correct grammar", ollama_card)
+        self.ollama_grammar_chk.setChecked(self._state_manager.config.ollama_correct_grammar)
+        self.ollama_punctuation_chk = QCheckBox("Correct punctuation", ollama_card)
+        self.ollama_punctuation_chk.setChecked(self._state_manager.config.ollama_correct_punctuation)
+        self.ollama_format_chk = QCheckBox("Format sentence capitalization and spacing", ollama_card)
+        self.ollama_format_chk.setChecked(self._state_manager.config.ollama_format_sentences)
+        self.ollama_fillers_chk = QCheckBox("Optionally remove hesitation filler words", ollama_card)
+        self.ollama_fillers_chk.setChecked(self._state_manager.config.ollama_remove_filler_words)
+        for checkbox in (
+            self.ollama_grammar_chk,
+            self.ollama_punctuation_chk,
+            self.ollama_format_chk,
+            self.ollama_fillers_chk,
+        ):
+            ollama_layout.addWidget(checkbox)
+        privacy_note = QLabel(
+            "Only recognized text is sent to the local Ollama API; audio is never sent. "
+            "Corrections remain optional and the original transcript is preserved.",
+            ollama_card,
+        )
+        privacy_note.setProperty("class", "MutedText")
+        privacy_note.setWordWrap(True)
+        ollama_layout.addWidget(privacy_note)
         layout.addWidget(ollama_card)
 
         auto_card, auto_layout = _make_card(
@@ -597,7 +676,30 @@ class AISettingsPage(QWidget):
         self.download_btn.clicked.connect(self._on_download_clicked)
         self.cancel_download_btn.clicked.connect(self._on_cancel_download)
         self.preload_btn.clicked.connect(self._on_preload_clicked)
+        self.test_ollama_btn.clicked.connect(self._state_manager.check_ollama_connection)
+        self.ollama_model_combo.currentIndexChanged.connect(self._on_ollama_model_changed)
+        self.ollama_timeout_spin.valueChanged.connect(
+            lambda value: self._state_manager.update_config(ollama_timeout_seconds=value)
+        )
+        self.ollama_chk.toggled.connect(
+            lambda checked: self._state_manager.update_config(ollama_enabled=checked)
+        )
+        self.ollama_grammar_chk.toggled.connect(
+            lambda checked: self._state_manager.update_config(ollama_correct_grammar=checked)
+        )
+        self.ollama_punctuation_chk.toggled.connect(
+            lambda checked: self._state_manager.update_config(ollama_correct_punctuation=checked)
+        )
+        self.ollama_format_chk.toggled.connect(
+            lambda checked: self._state_manager.update_config(ollama_format_sentences=checked)
+        )
+        self.ollama_fillers_chk.toggled.connect(
+            lambda checked: self._state_manager.update_config(ollama_remove_filler_words=checked)
+        )
         self._state_manager.config_changed.connect(self._on_config_changed)
+        self._state_manager.snapshot_updated.connect(self._on_snapshot)
+        if self._state_manager.ollama_service is not None:
+            self._state_manager.ollama_service.busy_changed.connect(self._on_ollama_busy_changed)
 
         if self._state_manager.speech_service is not None:
             svc = self._state_manager.speech_service
@@ -610,7 +712,60 @@ class AISettingsPage(QWidget):
             svc.model_load_failed.connect(self._on_load_failed)
 
         self._on_config_changed(self._state_manager.config)
+        self._on_snapshot(self._state_manager.snapshot)
         self.refresh_model_status()
+
+    def _on_ollama_model_changed(self, idx: int) -> None:
+        if self._syncing:
+            return
+        model = self.ollama_model_combo.itemData(idx)
+        if model and model != self._state_manager.config.ollama_model:
+            self._state_manager.update_config(ollama_model=str(model))
+
+    def _on_ollama_busy_changed(self, busy: bool) -> None:
+        self.test_ollama_btn.setEnabled(not busy)
+
+    def _on_snapshot(self, snapshot: AppSnapshot) -> None:
+        self.ollama_status_label.setText(f"Connection: {snapshot.ollama_status}")
+        current_model = self._state_manager.config.ollama_model
+        connected = snapshot.ollama_status.startswith("Connected")
+        model_options = tuple(
+            (
+                name,
+                f"{name} (not downloaded)" if connected and name not in snapshot.ollama_models else name,
+            )
+            for name in sorted(set(snapshot.ollama_models) | {current_model, "llama3.2:3b"})
+        )
+        if model_options != self._ollama_model_items:
+            self._syncing = True
+            self.ollama_model_combo.blockSignals(True)
+            try:
+                self.ollama_model_combo.clear()
+                for name, label in model_options:
+                    self.ollama_model_combo.addItem(label, name)
+                model_idx = self.ollama_model_combo.findData(current_model)
+                if model_idx >= 0:
+                    self.ollama_model_combo.setCurrentIndex(model_idx)
+                self._ollama_model_items = model_options
+            finally:
+                self.ollama_model_combo.blockSignals(False)
+                self._syncing = False
+        else:
+            model_idx = self.ollama_model_combo.findData(current_model)
+            if model_idx >= 0 and self.ollama_model_combo.currentIndex() != model_idx:
+                self.ollama_model_combo.blockSignals(True)
+                self.ollama_model_combo.setCurrentIndex(model_idx)
+                self.ollama_model_combo.blockSignals(False)
+        if connected and current_model not in snapshot.ollama_models:
+            self.ollama_model_status_label.setText(
+                f"'{current_model}' is not downloaded locally. Pull it with `ollama pull {current_model}`."
+            )
+        elif connected:
+            self.ollama_model_status_label.setText(f"'{current_model}' is available locally.")
+        else:
+            self.ollama_model_status_label.setText(
+                "The model list will appear after a successful local connection test."
+            )
 
     def refresh_model_status(self) -> None:
         svc = self._state_manager.speech_service
@@ -746,6 +901,15 @@ class AISettingsPage(QWidget):
             self.auto_insert_chk.setChecked(config.auto_insert_text)
             self.preserve_clip_chk.setChecked(config.preserve_clipboard)
             self.block_pw_chk.setChecked(config.block_password_fields)
+            self.ollama_chk.setChecked(config.ollama_enabled)
+            self.ollama_timeout_spin.setValue(config.ollama_timeout_seconds)
+            self.ollama_grammar_chk.setChecked(config.ollama_correct_grammar)
+            self.ollama_punctuation_chk.setChecked(config.ollama_correct_punctuation)
+            self.ollama_format_chk.setChecked(config.ollama_format_sentences)
+            self.ollama_fillers_chk.setChecked(config.ollama_remove_filler_words)
+            model_idx = self.ollama_model_combo.findData(config.ollama_model)
+            if model_idx >= 0:
+                self.ollama_model_combo.setCurrentIndex(model_idx)
         finally:
             self._syncing = False
         self.refresh_model_status()

@@ -10,6 +10,7 @@ from app.state import ApplicationStateManager
 from audio.audio_manager import AudioManager
 from automation.automation_manager import TextAutomationManager
 from config.settings import SettingsManager
+from services.ollama_service import OllamaService
 from services.speech_service import SpeechService
 from tray.tray_manager import SystemTrayManager
 from ui.floating_widget import FloatingMicWidget
@@ -30,6 +31,7 @@ class VoxTypeApplication:
         logging_manager: Optional[LoggingManager] = None,
         audio_manager: Optional[AudioManager] = None,
         speech_service: Optional[SpeechService] = None,
+        ollama_service: Optional[OllamaService] = None,
         text_automation_manager: Optional[TextAutomationManager] = None,
         enable_speech: bool = True,
         enable_automation: bool = True,
@@ -48,6 +50,7 @@ class VoxTypeApplication:
         self.speech_service = speech_service if speech_service is not None else (
             SpeechService() if enable_speech else None
         )
+        self.ollama_service = ollama_service or OllamaService()
         self.automation_manager = text_automation_manager if text_automation_manager is not None else (
             TextAutomationManager() if enable_automation else None
         )
@@ -56,6 +59,7 @@ class VoxTypeApplication:
             audio_manager=self.audio_manager,
             speech_service=self.speech_service,
             text_automation_manager=self.automation_manager,
+            ollama_service=self.ollama_service,
         )
 
         self.main_window = MainWindow(self.state_manager)
@@ -84,6 +88,7 @@ class VoxTypeApplication:
             self.main_window.show()
         if self.state_manager.config.floating_widget_visible:
             self.floating_widget.show()
+        self.state_manager.check_ollama_connection()
         logger.info("VoxType started.")
 
     def show_dashboard(self) -> None:

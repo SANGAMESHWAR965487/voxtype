@@ -14,7 +14,7 @@ from utils.logging_manager import get_logger
 logger = get_logger("config.settings")
 
 APP_NAME = "VoxType"
-APP_VERSION = "0.4.0-phase4"
+APP_VERSION = "0.5.0-phase5"
 
 ThemeMode = Literal["dark", "light"]
 WhisperModelName = Literal["tiny", "base", "small", "medium", "large-v3"]
@@ -40,6 +40,11 @@ class AppConfig(BaseModel):
     ollama_enabled: bool = False
     ollama_model: str = "llama3.2:3b"
     ollama_endpoint: str = "http://localhost:11434"
+    ollama_timeout_seconds: int = Field(default=45, ge=1, le=120)
+    ollama_correct_grammar: bool = True
+    ollama_correct_punctuation: bool = True
+    ollama_format_sentences: bool = True
+    ollama_remove_filler_words: bool = False
     floating_widget_visible: bool = True
     floating_widget_x: Optional[int] = None
     floating_widget_y: Optional[int] = None

@@ -334,7 +334,7 @@ def test_audio_manager_end_to_end_with_ui_and_state(qapp: QApplication, tmp_path
     log_mgr.close()
 
 
-def test_audio_manager_stream_error_disconnect_cleanup(qapp: QApplication) -> None:
+def test_audio_manager_stream_error_disconnect_cleanup(qapp: QApplication, tmp_path: Path) -> None:
     fake_sd = _FakeSoundDevice(
         devices=[{"name": "USB Mic", "max_input_channels": 1, "hostapi": 0, "default_samplerate": 16000.0}],
         default_in=0,
@@ -342,7 +342,8 @@ def test_audio_manager_stream_error_disconnect_cleanup(qapp: QApplication) -> No
     dm = AudioDeviceManager(backend=fake_sd)
     recorder = MicrophoneRecorder(backend=fake_sd)
     audio_mgr = AudioManager(device_manager=dm, recorder=recorder)
-    sm = ApplicationStateManager(audio_manager=audio_mgr)
+    settings_manager = SettingsManager(config_dir=tmp_path / "config", data_dir=tmp_path / "data")
+    sm = ApplicationStateManager(settings_manager=settings_manager, audio_manager=audio_mgr)
 
     assert sm.start_listening() is True
     stream = fake_sd.created_streams[0]
